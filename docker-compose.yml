@@ -35,6 +35,7 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       LOGSTASH_HOST: logstash
       SPRING_PROFILES_ACTIVE: docker
+      DOCS_PRESENTER_ENABLED: "false"
       MANAGEMENT_ZIPKIN_TRACING_ENDPOINT: http://zipkin:9411/api/v2/spans
       MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "1.0"
     depends_on:
