@@ -1,0 +1,102 @@
+
+name: Deploy ecommerce App
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ec2-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and Deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      # Step 1: Download source code
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Step 2: Configure SSH authentication
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/ec2_key
+          chmod 600 ~/.ssh/ec2_key
+
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      
+      - name: Display GitHub Runner Public IP
+        run: |
+          echo "GitHub Actions Runner IP:"
+          curl -fsS https://checkip.amazonaws.com
+
+      
+      # Verify GitHub Actions can connect to EC2
+      - name: Verify EC2 SSH Connection
+        timeout-minutes: 2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          timeout 40s ssh -v \
+            -i "$HOME/.ssh/ec2_key" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -o ConnectionAttempts=1 \
+            "$EC2_USER@$EC2_HOST" \
+            'echo "SSH CONNECTION SUCCESSFUL"
+             whoami
+             hostname
+             docker --version
+             docker compose version'
+             
+      # Step 3: Transfer latest source code to EC2
+      - name: Copy source code to EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          rsync -az --delete \
+            --exclude='.git/' \
+            --exclude='.env' \
+            -e "ssh -i $HOME/.ssh/ec2_key -o StrictHostKeyChecking=yes" \
+            ./ "$EC2_USER@$EC2_HOST:/home/ec2-user/ecommerce-problem/"
+
+      # Step 4: Build and deploy containers
+      - name: Deploy using Docker Compose
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -i ~/.ssh/ec2_key \
+            -o StrictHostKeyChecking=yes \
+            "$EC2_USER@$EC2_HOST" \
+            'set -e
+             cd /home/ec2-user/ecommerce-problem
+             echo "Building Spring Boot JAR..."
+             chmod +x ./gradlew
+             ./gradlew clean bootJar -x test
+              docker compose build ecommerce-api
+              docker compose up -d --no-deps --wait --wait-timeout 180 ecommerce-api
+              docker image prune -f
+              docker compose ps'
